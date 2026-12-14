@@ -541,7 +541,7 @@ ashita.events.register('d3d_present','partyxi_present',function()
         local cast=cfg.castEnabled and (targetCast.get(target.id,now) or (configOpen and {name='Spell / Ability',kind=8,started=now})) or nil
         if (target.hpp or 0)<=0 then targetCast.clear(target.id);cast=nil end
         target.castExtra=0
-        local height=targetBar.height(cfg,target.castExtra)
+        local height=targetBar.height(cfg,target.castExtra,target)
         if beginWindow('Target###partyxi_target',x-margin,y-margin,cfg.targetWidth*s+2*margin,height*s+2*margin,true)then
             local wx,wy=imgui.GetWindowPos()
             if type(wx)=='table' or type(wx)=='userdata' then local pos=wx;wx=pos.x or pos[1];wy=pos.y or pos[2]end
