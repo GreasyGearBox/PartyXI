@@ -67,6 +67,9 @@ function M.sample(core)
         if not id or id==0 or not name or name=='' then return nil end
         local distance=entities:GetDistance(index)
         local monster=math.floor((entities:GetSpawnFlags(index) or 0)/16)%2==1
+        local zone=mem:GetParty():GetMemberZone(0)
+        local info,diagnostic
+        if monster then info,diagnostic=mobs.get(zone,id,name) end
         local sub
         if subActive and cursor and cursor>0 and original and original>0 then
             local subId=entities:GetServerId(cursor)
@@ -76,8 +79,8 @@ function M.sample(core)
             end
         end
         return {index=index,player=(entities:GetSpawnFlags(index) or 0)%2==1,nameColor=M.nameColor(mem,index,monster),subtarget=sub,id=id,name=name,hpp=entities:GetHPPercent(index) or 0,
-            distance=distance and math.sqrt(math.max(0,distance)),monster=monster,
-            info=monster and mobs.get(mem:GetParty():GetMemberZone(0),id,name) or nil}
+            distance=distance and math.sqrt(math.max(0,distance)),monster=monster,zone=zone,
+            info=info,mobDiagnostic=diagnostic}
     end)
     return ok and result or nil
 end
@@ -141,7 +144,7 @@ function M.details(t,cfg)
     end
     return table.concat(parts,' | ')
 end
-function M.height(cfg,castExtra)return 56+6+cfg.targetNameSize+8+cfg.targetInfoSize+8+math.max(24,cfg.targetHPSize+6)+2*(32+(cfg.targetTimers and (cfg.targetTimerSize or 12)+4 or 0))+8+(castExtra or 0) end
+function M.height(cfg,castExtra,t)return 56+6+cfg.targetNameSize+8+cfg.targetInfoSize+8+math.max(24,cfg.targetHPSize+6)+2*(32+(cfg.targetTimers and (cfg.targetTimerSize or 12)+4 or 0))+8+(castExtra or 0)+(t and t.mobDiagnostic and 14 or 0) end
 function M.timer(seconds)
     if type(seconds)~='number'or seconds<=0 then return nil end
     seconds=math.ceil(seconds)
@@ -178,7 +181,8 @@ function M.draw(gui,dl,x,y,t,font,cfg,texture,nameFont)
     local hpY=nameY+math.max(cfg.targetNameSize,cfg.targetInfoSize)+5
     local hpH=math.max(18,cfg.targetHPSize+2)
     local infoY=hpY+hpH+7+(t.castExtra or 0)
-    local panelBottom=infoY+(details~='' and cfg.targetInfoSize+3 or 0)
+    local diagnosticY=infoY+(details~='' and cfg.targetInfoSize+3 or 0)
+    local panelBottom=diagnosticY+(t.mobDiagnostic and 14 or 0)
     -- Main target name always uses the bold face, including width measurement.
     if nameFont then ui.pushFont(gui,nameFont,24) end
     text(trackLeft,nameY,ui.fit(gui,nameFont or font,t.name,cfg.targetNameSize,trackRight-trackLeft-reserved-2,s),cfg.targetNameSize,t.nameColor or (t.monster and 0xFF66FFFF or 0xFFFFDFC0),nameFont)
@@ -192,6 +196,7 @@ function M.draw(gui,dl,x,y,t,font,cfg,texture,nameFont)
     local hp=string.format('%d%%',t.hpp)
     text(trackRight-4-width(hp,cfg.targetHPSize),hpY+(hpH-cfg.targetHPSize)/2,hp,cfg.targetHPSize)
     if details~=''then text(trackLeft,infoY,fit(details,cfg.targetInfoSize,trackRight-trackLeft),cfg.targetInfoSize,0xFFFFFFFF)end
+    if t.mobDiagnostic then text(trackLeft,diagnosticY,fit(t.mobDiagnostic,10,trackRight-trackLeft),10,0xFFFFD080)end
     if cfg.targetBuffs then
         local buffs=t.buffs or {}
         local iconSize=24
