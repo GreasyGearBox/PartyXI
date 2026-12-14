@@ -13,7 +13,7 @@ local mobSP={
     [696]={effect=52,duration=180}, -- Soul Voice
 }
 
-local M = {statuses={}, targets={}, expires={}, uncertain={},pending={},specialSkin={}}
+local M = {statuses={}, targets={}, expires={}, uncertain={},pending={},specialSkin={},shadowCounts={}}
 local lands = {[127]=true,[160]=true,[164]=true,[166]=true,[186]=true,[194]=true,[203]=true,[205]=true,[230]=true,[236]=true,[237]=true,[266]=true,[267]=true,[268]=true,[269]=true,[271]=true,[272]=true,[277]=true,[278]=true,[279]=true,[280]=true,[319]=true,[320]=true,[375]=true,[412]=true}
 local off = {[64]=true,[159]=true,[168]=true,[204]=true,[206]=true,[321]=true,[322]=true,[341]=true,[342]=true,[343]=true,[344]=true,[350]=true,[378]=true,[531]=true}
 local death = {[6]=true,[20]=true,[97]=true,[113]=true,[406]=true,[605]=true}
@@ -35,9 +35,18 @@ local spellSeconds = {
 }
 local dotBuff = {[23]=134,[24]=134,[33]=134,[230]=135,[231]=135}
 local spellDamage = {[2]=true,[252]=true,[264]=true,[265]=true}
-function M.reset() M.statuses={}; M.targets={};M.expires={};M.uncertain={};M.pending={};M.specialSkin={} end
+function M.reset() M.statuses={}; M.targets={};M.expires={};M.uncertain={};M.pending={};M.specialSkin={};M.shadowCounts={} end
 -- Phoenix status rules: successful opposing effects replace these boosts/debuffs.
 local replaces={[147]=91,[148]=92,[149]=93,[91]=147,[92]=148,[93]=149}
+local shadowStatuses={[36]=true,[66]=true,[444]=true,[445]=true,[446]=true}
+local shadowCountsByStatus={[36]=1,[66]=1,[444]=2,[445]=3,[446]=4}
+local shadowStatusByCount={[1]=66,[2]=444,[3]=445,[4]=446}
+local function clearShadowStatuses(id)
+    if M.statuses[id]then for status in pairs(shadowStatuses)do M.statuses[id][status]=nil end end
+    if M.expires[id]then for status in pairs(shadowStatuses)do M.expires[id][status]=nil end end
+    if M.uncertain[id]then for status in pairs(shadowStatuses)do M.uncertain[id][status]=nil end end
+    M.shadowCounts[id]=nil
+end
 local function put(id,status,now,duration,uncertain)
     local previous=replaces[status]
     if previous then
@@ -45,13 +54,53 @@ local function put(id,status,now,duration,uncertain)
         if M.expires[id] then M.expires[id][previous]=nil end
         if M.uncertain[id] then M.uncertain[id][previous]=nil end
     end
-    if status==37 then M.specialSkin[id]=nil end
-    M.uncertain[id]=M.uncertain[id] or {}
-    M.uncertain[id][status]=uncertain or nil
     M.statuses[id]=M.statuses[id] or {}
     M.expires[id]=M.expires[id] or {}
+    M.uncertain[id]=M.uncertain[id] or {}
+    if status==37 then M.specialSkin[id]=nil end
+    if shadowStatuses[status]then
+        for other in pairs(shadowStatuses)do
+            if other~=status then
+                M.statuses[id][other]=nil;M.expires[id][other]=nil;M.uncertain[id][other]=nil
+            end
+        end
+        M.shadowCounts[id]=shadowCountsByStatus[status]
+    end
+    M.uncertain[id][status]=uncertain or nil
     M.statuses[id][status]=now
     M.expires[id][status]=duration and now+duration or nil
+end
+local function consumeShadows(id,count)
+    if type(count)~='number'or count<=0 then return end
+    local statuses=M.statuses[id]
+    if not statuses then return end
+    local current=M.shadowCounts[id]
+    local currentStatus
+    for status in pairs(shadowStatuses)do
+        if statuses[status]then currentStatus=status;current=current or shadowCountsByStatus[status];break end
+    end
+    if not current then return end
+    local remaining=current-count
+    if remaining<=0 then clearShadowStatuses(id);return end
+    M.shadowCounts[id]=remaining
+    -- Copy Image has distinct effect IDs for 1, 2, 3, and 4+ images.
+    -- Keep the target icon aligned with the number left after this hit.
+    if currentStatus and currentStatus~=36 and remaining<=4 then
+        local nextStatus=shadowStatusByCount[remaining]
+        if nextStatus and nextStatus~=currentStatus then
+            local started=statuses[currentStatus]
+            local expires=M.expires[id] and M.expires[id][currentStatus]
+            local uncertain=M.uncertain[id] and M.uncertain[id][currentStatus]
+            statuses[currentStatus]=nil
+            if M.expires[id]then M.expires[id][currentStatus]=nil end
+            if M.uncertain[id]then M.uncertain[id][currentStatus]=nil end
+            statuses[nextStatus]=started
+            M.expires[id]=M.expires[id]or{}
+            M.expires[id][nextStatus]=expires
+            M.uncertain[id]=M.uncertain[id]or{}
+            M.uncertain[id][nextStatus]=uncertain
+        end
+    end
 end
 function M.isUncertain(id,status) return M.uncertain[id] and M.uncertain[id][status] or false end
 function M.remaining(id,status,now)
@@ -101,6 +150,7 @@ function M.observe(a, now)
     for _,t in ipairs(a.targets) do
         local statuses=M.statuses[t.id] or {}; M.statuses[t.id]=statuses
         for _,v in ipairs(t.actions) do
+            if v.message==31 then consumeShadows(t.id,v.param) end
             clearSkinOnDamage(t.id,v.message,v.param,now)
             if damage[v.message] then statuses[2]=nil; statuses[19]=nil; statuses[193]=nil end
             -- Ruszor shields are damage-type-specific, so exclude them from inference.
@@ -118,8 +168,15 @@ function M.observe(a, now)
                     if not duration and ability then duration=ability.effects[param] end
                     if not duration and a.kind==3 and wsDebuffs[a.param] then duration=wsDebuffs[a.param].duration end
                     put(t.id,param,now,duration or rules.status[param])
-                elseif off[message] then statuses[param]=nil;if M.uncertain[t.id] then M.uncertain[t.id][param]=nil end
-                elseif death[message] then M.statuses[t.id]=nil; M.targets[t.id]=nil;M.expires[t.id]=nil;M.uncertain[t.id]=nil;M.pending[t.id]=nil;M.specialSkin[t.id]=nil end
+                    if param==36 then M.shadowCounts[t.id]=1
+                    elseif shadowStatuses[param] and a.kind==4 then
+                        if a.param==338 then M.shadowCounts[t.id]=3
+                        elseif a.param==339 then M.shadowCounts[t.id]=4 end
+                    end
+                elseif off[message] then
+                    if shadowStatuses[param]then clearShadowStatuses(t.id)
+                    else statuses[param]=nil;if M.expires[t.id]then M.expires[t.id][param]=nil end;if M.uncertain[t.id]then M.uncertain[t.id][param]=nil end end
+                elseif death[message] then M.statuses[t.id]=nil; M.targets[t.id]=nil;M.expires[t.id]=nil;M.uncertain[t.id]=nil;M.pending[t.id]=nil;M.specialSkin[t.id]=nil;M.shadowCounts[t.id]=nil end
             end
             if a.kind==4 and dotBuff[a.param] and spellDamage[v.message] then
                 -- Dia/Bio deliver a damage result, not a status-on message.
@@ -177,10 +234,15 @@ function M.observe(a, now)
     end
 end
 function M.message(id,status,message)
-    if death[message] then M.statuses[id]=nil; M.targets[id]=nil;M.expires[id]=nil;M.uncertain[id]=nil;M.pending[id]=nil;M.specialSkin[id]=nil
+    if death[message] then M.statuses[id]=nil; M.targets[id]=nil;M.expires[id]=nil;M.uncertain[id]=nil;M.pending[id]=nil;M.specialSkin[id]=nil;M.shadowCounts[id]=nil
     elseif off[message] and M.statuses[id] then
-        M.statuses[id][status]=nil;if M.uncertain[id] then M.uncertain[id][status]=nil end
-        if status==2 then M.statuses[id][19]=nil; M.statuses[id][193]=nil end
+        if shadowStatuses[status]then clearShadowStatuses(id)
+        else
+            M.statuses[id][status]=nil
+            if M.expires[id]then M.expires[id][status]=nil end
+            if M.uncertain[id]then M.uncertain[id][status]=nil end
+            if status==2 then M.statuses[id][19]=nil; M.statuses[id][193]=nil end
+        end
     end
 end
 function M.list(id,now)
@@ -203,7 +265,7 @@ function M.prune(now)
                 entries[status]=nil;if M.expires[id] then M.expires[id][status]=nil end
             end
         end
-        if next(entries)==nil then M.statuses[id]=nil;M.expires[id]=nil;M.uncertain[id]=nil end
+        if next(entries)==nil then M.statuses[id]=nil;M.expires[id]=nil;M.uncertain[id]=nil;M.shadowCounts[id]=nil end
     end
     for id,v in pairs(M.targets) do if now-v.time>30 then M.targets[id]=nil end end
 end
