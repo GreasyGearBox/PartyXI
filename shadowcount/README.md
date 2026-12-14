@@ -1,0 +1,8 @@
+- Tracks your own Utsusemi shadows from the Copy Image status.
+- Shows four slots, including three shadows from Utsusemi: Ni when using /NIN.
+- Uses green and purple for active shadows; spent slots turn gray.
+- Stays hidden until Utsusemi is first seen, then remains visible at zero shadows until zoning.
+- Shows Ichi and Ni recast timers in one continuous metallic gray bar, with Ni above Ichi.
+- Resizes the bar and icons together.
+- Supports dragging and locking; when locked, the widget is click-through.
+- Provides `/sc lock`, `/sc unlock`, `/sc scale`, and `/sc position` commands.
