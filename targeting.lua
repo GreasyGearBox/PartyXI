@@ -9,4 +9,26 @@ function M.select(member,core)
     core:GetChatManager():QueueCommand(1,string.format('/target <p%d>',slot))
     return true
 end
+-- Resolve only the active main target and subtarget cursor, never scan entities.
+function M.current(core)
+    local ok, mainId, subId = pcall(function()
+        local memory = core:GetMemoryManager()
+        local targets = memory:GetTarget()
+        local entities = memory:GetEntity()
+        local active = targets:GetIsSubTargetActive()
+        local subActive = active == true or active == 1
+        local function serverId(slot)
+            local index = targets:GetTargetIndex(slot)
+            if type(index) ~= 'number' or index % 1 ~= 0 or index <= 0 or index >= 2304 then
+                return nil
+            end
+            local id = entities:GetServerId(index)
+            if type(id) == 'number' and id > 0 then return id end
+        end
+        if subActive then return serverId(1), serverId(0) end
+        return serverId(0), nil
+    end)
+    if ok then return mainId, subId end
+    return nil, nil
+end
 return M

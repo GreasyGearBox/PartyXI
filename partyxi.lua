@@ -1,6 +1,6 @@
 addon.name='partyxi'
 addon.author='Mr.Bear'
-addon.version='1.0.12'
+addon.version='1.0.14'
 addon.desc='Party frames, target and subtarget HUD, and personal TP arc for Ashita v4.'
 require('common')
 local imgui=require('imgui')
@@ -402,6 +402,11 @@ ashita.events.register('d3d_present','partyxi_present',function()
     local identity=data.call(AshitaCore:GetMemoryManager():GetParty(),'GetMemberServerId',0)
     if identity~=lastIdentity then data.clear();drainState=nil;partyTPStates={};personalTPStates={};protectionStates={};progress=0;lastIdentity=identity end
     local roster=data.sample(now,cfg)
+    local mainTargetId, subTargetId = targeting.current(AshitaCore)
+    for _, member in ipairs(roster) do
+        member.targeted = member.available and member.id == mainTargetId
+        member.subtargeted = member.available and member.id == subTargetId
+    end
     protectionStates=protection.update(protectionStates,roster,now,cfg)
     currentRoster=roster
     protection.ready(roster,now,cfg.tpPulseSeconds,cfg.tpPulse)
@@ -439,7 +444,7 @@ ashita.events.register('d3d_present','partyxi_present',function()
         local s,x,y=cfg.scale,cfg.x,cfg.y
         local keyX,keyY='x','y'
         if group.own then s=cfg.selfScale;x=cfg.selfX;y=cfg.selfY;keyX='selfX';keyY='selfY'end
-        local margin=(cfg.protectionEnabled or (cfg.partyTP and cfg.tpPulse))and view.glowMargin*s or 0
+        local margin=math.max(36,view.glowMargin)*s
         local windowId=group.own and 'Own player###partyxi_self' or 'PartyXI###partyxi_frame'
         if beginWindow(windowId,x-margin,y-margin,model.partyWidth(frameRoster)*s+2*margin,h*s+2*margin,true) then
             local function hit(id,a,b,w,hh,member)

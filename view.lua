@@ -181,6 +181,17 @@ function M.party(imgui,dl,x,y,s,roster,font,texture,hit,preview,showTP,showHeade
             text(36.5-width*size/24/2,top+57.5-height*size/24/2,value,size,0xFF3333FF)
         end
         dl:AddCircle(p(36.5,top+57.5),33.5*s,colors.border,64,1.5*s)
+        if m.targeted or m.subtargeted then
+            -- The blue cursor takes precedence when both targets are this member.
+            local arrowColor = m.subtargeted and 0xFFF0AC58 or 0xFF68C9ED
+            local arrowY = top + 57.5
+            dl:AddTriangleFilled(p(-24,arrowY-12),p(-24,arrowY+12),p(-3,arrowY),0xE0201810)
+            rect(-34,arrowY-5,-22,arrowY+5,0xE0201810)
+            rect(-32,arrowY-3,-21,arrowY+3,arrowColor)
+            dl:AddTriangleFilled(p(-22,arrowY-9),p(-22,arrowY+9),p(-6,arrowY),arrowColor)
+            dl:AddTriangleFilled(p(-22,arrowY-9),p(-22,arrowY),p(-6,arrowY),
+                m.subtargeted and 0xFFFFD59B or 0xFFB3E6FF)
+        end
         if hit('job'..m.id,2,top+24,69,67) then imgui.SetTooltip(hat and job..' hat artwork' or job..': hat artwork missing (placeholder)') end
         local function effect(id,ex,ey,slot)
             local tex=texture('status/'..id..'.png',id)

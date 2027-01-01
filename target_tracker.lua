@@ -1,6 +1,8 @@
 -- ArcXI: passive action observation; never sends, injects or modifies packets.
 local wsDebuffs=require('data.ws_debuffs')
 local rules=require('data.tracking_rules')
+local spellDurations=require('data.spell_durations')
+local buffDurations=require('data.buff_durations')
 -- Phoenix mob skills: standard timed two-hour buffs (not player JA IDs).
 local mobSP={
     [688]={effect=44,duration=45}, -- Mighty Strikes
@@ -33,7 +35,7 @@ local spellSeconds = {
     [110]=60,[111]=60,
 
 }
-local dotBuff = {[23]=134,[24]=134,[33]=134,[230]=135,[231]=135}
+local dotBuff = {[23]=134,[24]=134,[25]=134,[33]=134,[230]=135,[231]=135,[232]=135}
 local spellDamage = {[2]=true,[252]=true,[264]=true,[265]=true}
 function M.reset() M.statuses={}; M.targets={};M.expires={};M.uncertain={};M.pending={};M.specialSkin={} end
 -- Phoenix status rules: successful opposing effects replace these boosts/debuffs.
@@ -80,8 +82,15 @@ function M.parse(e, unpackBits)
     end
     return a
 end
-local function clearSkinOnDamage(id,message,amount,now)
+local function clearDamageEffects(id,message,amount,now)
     if not damage[message] or type(amount)~='number' or amount<=0 then return end
+    -- Deliberate display heuristic: positive damage ends tracked Utsusemi,
+    -- including attacks that can bypass shadows on the server.
+    for _, status in ipairs{66,444,445,446} do
+        if M.statuses[id] then M.statuses[id][status]=nil end
+        if M.expires[id] then M.expires[id][status]=nil end
+        if M.uncertain[id] then M.uncertain[id][status]=nil end
+    end
     if M.specialSkin[id] and M.specialSkin[id]>now then return end
     if M.statuses[id]then M.statuses[id][37]=nil end
     if M.expires[id]then M.expires[id][37]=nil end
@@ -101,7 +110,7 @@ function M.observe(a, now)
     for _,t in ipairs(a.targets) do
         local statuses=M.statuses[t.id] or {}; M.statuses[t.id]=statuses
         for _,v in ipairs(t.actions) do
-            clearSkinOnDamage(t.id,v.message,v.param,now)
+            clearDamageEffects(t.id,v.message,v.param,now)
             if damage[v.message] then statuses[2]=nil; statuses[19]=nil; statuses[193]=nil end
             -- Ruszor shields are damage-type-specific, so exclude them from inference.
             if a.kind==11 and (a.param==2438 or a.param==2439) and damage[v.message]then
@@ -109,13 +118,16 @@ function M.observe(a, now)
             end
             local function apply(message,param)
                 if lands[message] and param>0 and param<1024 and param~=255 then
-                    local duration=a.kind==4 and spellSeconds[a.param]
+                    local spell=a.kind==4 and spellDurations[a.param]
+                    local duration=a.kind==4 and ((spell and spell[param]) or spellSeconds[a.param])
                     local mob=a.kind==11 and rules.mob[a.param]
                     local item=a.kind==5 and rules.items[a.param]
                     local ability=(a.kind==6 or a.kind==14) and rules.abilities[ja]
                     if not duration and mob and mob.effect==param then duration=mob.duration end
                     if not duration and item then duration=item[param] end
                     if not duration and ability then duration=ability.effects[param] end
+                    local buffAbility=(a.kind==6 or a.kind==14) and buffDurations.abilities[ja]
+                    if not duration and buffAbility then duration=buffAbility[param] end
                     if not duration and a.kind==3 and wsDebuffs[a.param] then duration=wsDebuffs[a.param].duration end
                     put(t.id,param,now,duration or rules.status[param])
                 elseif off[message] then statuses[param]=nil;if M.uncertain[t.id] then M.uncertain[t.id][param]=nil end
@@ -124,7 +136,8 @@ function M.observe(a, now)
             if a.kind==4 and dotBuff[a.param] and spellDamage[v.message] then
                 -- Dia/Bio deliver a damage result, not a status-on message.
                 local buff=dotBuff[a.param]
-                put(t.id,buff,now,spellSeconds[a.param])
+                local spell=spellDurations[a.param]
+                put(t.id,buff,now,(spell and spell[buff]) or spellSeconds[a.param])
             end
             -- Phoenix's hidden WS secondaries do not emit a status-on result.
             -- Infer only a positive-damage WS hit, and never refresh an active
@@ -155,9 +168,30 @@ function M.observe(a, now)
             if a.kind==1 and damage[v.message] and M.pending[a.actor] and M.pending[a.actor]>now then
                 put(t.id,148,now,30,true);M.pending[a.actor]=nil
             end
+            local jobAbility=a.kind==6 or a.kind==14
+            local roll=jobAbility and buffDurations.rolls[ja]
+            if roll then
+                local success=v.message==420 or v.message==421 or v.message==424
+                if success and v.param>=1 and v.param<=11 then
+                    local expiry=M.expires[t.id] and M.expires[t.id][roll]
+                    -- Double-Up changes potency while preserving the roll's expiry.
+                    if not statuses[roll] or (expiry and expiry<=now) then
+                        put(t.id,roll,now,300,true)
+                    end
+                elseif v.message==426 or v.message==427 then
+                    statuses[roll]=nil
+                    if M.expires[t.id] then M.expires[t.id][roll]=nil end
+                    if M.uncertain[t.id] then M.uncertain[t.id][roll]=nil end
+                end
+            end
+            local buffAbility=jobAbility and buffDurations.abilities[ja]
+            if buffAbility and (v.message==100 or v.message==101) then
+                local duration=buffAbility[v.param]
+                if duration then put(t.id,v.param,now,duration) end
+            end
             apply(v.message,v.param)
             if v.extra then
-                clearSkinOnDamage(t.id,v.extra.message,v.extra.param,now)
+                clearDamageEffects(t.id,v.extra.message,v.extra.param,now)
                 if v.extra.message==166 then
                     put(a.actor,v.extra.param,now,rules.proc[v.extra.param] or rules.status[v.extra.param])
                 else apply(v.extra.message,v.extra.param) end
@@ -167,7 +201,7 @@ function M.observe(a, now)
                 if v.spikes.message==374 and v.spikes.param>0 and v.spikes.param<1024 then
                     put(a.actor,v.spikes.param,now,rules.proc[v.spikes.param] or rules.status[v.spikes.param])
                 elseif v.spikes.message==44 or v.spikes.message==132 then
-                    clearSkinOnDamage(a.actor,1,v.spikes.param,now)
+                    clearDamageEffects(a.actor,1,v.spikes.param,now)
                     for _,status in ipairs{2,19,193}do
                         if M.statuses[a.actor]then M.statuses[a.actor][status]=nil end
                     end
